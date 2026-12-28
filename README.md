@@ -76,4 +76,4 @@ cd bridge && PYTHONPATH=. python3 -m unittest discover -v
 
 ## License
 
-Apache License 2.0 — see [LICENSE](LICENSE).
+MIT License — see [LICENSE](LICENSE).
