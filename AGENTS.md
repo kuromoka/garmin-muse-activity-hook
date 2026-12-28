@@ -135,7 +135,6 @@ Create `~/.config/garmin/sdkconfig.garmin_inbox` (`chmod 600` on POSIX) from `es
   - New UUID → auto-creates a dedicated side chat on the first event, then reuses it
     - macOS / Linux: `uuidgen | tr '[:upper:]' '[:lower:]'` (or `cat /proc/sys/kernel/random/uuid` on Linux)
     - Windows PowerShell: `[guid]::NewGuid().Guid`
-  - Existing side-chat session ID → posts into that existing side chat
 
 ### Build
 

@@ -10,5 +10,4 @@ CONFIG_GARMIN_INBOX_POLL_INTERVAL_S=15
 #   - Empty (""): send to your main Muse chat.
 #   - New UUID (e.g. from `uuidgen | tr '[:upper:]' '[:lower:]'`): creates a dedicated
 #     side chat on the first event, then reuses it for every run.
-#   - Existing side-chat session ID: posts into that existing side chat.
 CONFIG_GARMIN_INBOX_SESSION_ID=""

@@ -33,7 +33,7 @@ flowchart LR
 ## Overview (4 steps)
 
 1. **Deploy the Worker (`worker/`):** Copy `wrangler.jsonc.example` to `wrangler.jsonc` with a random suffix, generate two separate tokens (`EVENT_TOKEN`, `POLL_TOKEN`) in `.dev.vars`, and run `npx wrangler deploy --minify --secrets-file .dev.vars`.
-2. **Add polling to your ESP32-S3 (`esp32/`):** Copy `garmin_inbox.{h,c}` into `muse-gadget-sdk/esp32/main/`, set your Worker `/poll` URL, `POLL_TOKEN`, and optional `CONFIG_GARMIN_INBOX_SESSION_ID` (empty = main chat, new UUID = dedicated side chat, existing ID = existing side chat), build with **ESP-IDF `v6.0.3`**, and flash **only** the app partition (`0x20000`) to keep your existing pairing.
+2. **Add polling to your ESP32-S3 (`esp32/`):** Copy `garmin_inbox.{h,c}` into `muse-gadget-sdk/esp32/main/`, set your Worker `/poll` URL, `POLL_TOKEN`, and optional `CONFIG_GARMIN_INBOX_SESSION_ID` (empty = main chat, new UUID = auto-creates a dedicated side chat), build with **ESP-IDF `v6.0.3`**, and flash **only** the app partition (`0x20000`) to keep your existing pairing.
 3. **Build & copy the watch app:** Create a Connect IQ signing key, build for your device ID (example: `fr265` for Forerunner 265) with your Worker `/event` URL and `EVENT_TOKEN`, copy the `.prg` into `GARMIN/Apps/`, unplug USB, and **open Activity Hook once** until it shows **`Hook OK`**.
 4. **Test with a short activity:** Start, stop, and save a short walk/run while connected to Garmin Connect. Within ~15 seconds, Muse receives the event and summarizes your latest activity.
 
@@ -51,7 +51,7 @@ flowchart LR
 - **Real watch (example: Forerunner 265, FW `2952`):** `onActivityCompleted` → HTTPS `POST /event` verified
 - **Worker + ESP32-S3 → live Muse:** End-to-end verified (main chat, NVS pairing preserved)
 - **Muse + Garmin Personal API:** Verified retrieving and summarizing saved activities
-- **Side-chat routing (`CONFIG_GARMIN_INBOX_SESSION_ID`):** Build verified (`esp32s3`, ESP-IDF `v6.0.3`); not yet flashed with a non-empty ID
+- **Side-chat routing (`CONFIG_GARMIN_INBOX_SESSION_ID`):** Flashed to ESP32-S3 and verified live (auto-created a dedicated side chat and received the message)
 - **Other devices in `manifest.xml`:** `-l 3` build verified (hardware untested)
 
 ## Security & limitations

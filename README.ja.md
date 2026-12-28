@@ -33,7 +33,7 @@ flowchart LR
 ## 全体手順（4 ステップ）
 
 1. **Worker をデプロイ（`worker/`）:** `wrangler.jsonc.example` を `wrangler.jsonc` にコピーしてランダムな名前に変え、`.dev.vars` に別々の `EVENT_TOKEN` / `POLL_TOKEN` を生成して `npx wrangler deploy --minify --secrets-file .dev.vars` を実行します。
-2. **ESP32-S3 にポーラーを追加（`esp32/`）:** `garmin_inbox.{h,c}` を `muse-gadget-sdk/esp32/main/` に追加し、Worker の `/poll` URL・`POLL_TOKEN`・お好みで `CONFIG_GARMIN_INBOX_SESSION_ID`（空＝メインチャット／新規 UUID＝専用サイドチャット自動作成／既存 ID＝既存サイドチャット）を設定します。**ESP-IDF `v6.0.3`** でビルドし、**アプリ領域（`0x20000`）だけ** 書き込めばペアリングは消えません。
+2. **ESP32-S3 にポーラーを追加（`esp32/`）:** `garmin_inbox.{h,c}` を `muse-gadget-sdk/esp32/main/` に追加し、Worker の `/poll` URL・`POLL_TOKEN`・お好みで `CONFIG_GARMIN_INBOX_SESSION_ID`（空＝メインチャット／新規 UUID＝専用サイドチャット自動作成）を設定します。**ESP-IDF `v6.0.3`** でビルドし、**アプリ領域（`0x20000`）だけ** 書き込めばペアリングは消えません。
 3. **ウォッチアプリをビルドして転送:** 署名鍵を作り、対象デバイス ID（例：`fr265` = Forerunner 265）向けに `/event` URL と `EVENT_TOKEN` を入れてビルドし、`GARMIN/Apps/` へコピーします。USB を抜いたら時計で **Activity Hook を 1 回開いて `Hook OK`** を確認します。
 4. **テスト:** 短いウォークやランを開始 → 停止 → 保存します。約 15 秒以内に Muse へイベントが届き、最新アクティビティを要約してくれます。
 
@@ -51,7 +51,7 @@ flowchart LR
 - **実機（例：Forerunner 265、FW `2952`）:** `onActivityCompleted` → HTTPS `POST /event` 確認済み
 - **Worker ＋ ESP32-S3 → 実 Muse:** メインチャット受信・既存 NVS ペアリング維持までエンドツーエンド確認済み
 - **Muse ＋ Garmin Personal API:** 保存済みアクティビティの取得・要約を確認済み
-- **サイドチャット指定（`CONFIG_GARMIN_INBOX_SESSION_ID`）:** ESP-IDF `v6.0.3`（`esp32s3`）ビルド確認済み（非空 ID での実機書き込みは未テスト）
+- **サイドチャット指定（`CONFIG_GARMIN_INBOX_SESSION_ID`）:** ESP32-S3 実機へ書き込み・受信確認済み（専用サイドチャットを自動作成して受信）
 - **`manifest.xml` の他機種:** `-l 3` ビルド確認済み（実機未テスト）
 
 ## セキュリティと制限
