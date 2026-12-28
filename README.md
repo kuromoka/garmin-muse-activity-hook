@@ -18,8 +18,8 @@ flowchart LR
 | Path | Role |
 |---|---|
 | `source/`, `resources/`, `manifest.xml` | Minimal Connect IQ watch app (fires once when an activity is saved) |
-| [`worker/`](worker/README.md) | Tiny Cloudflare Worker inbox with separate write/read tokens |
-| [`esp32/`](esp32/README.md) | Polling add-on for a paired [`meta/muse-gadget-sdk`](https://github.com/meta/muse-gadget-sdk) ESP32-S3 |
+| [`worker/`](worker/) | Tiny Cloudflare Worker inbox with separate write/read tokens |
+| [`esp32/`](esp32/) | Polling add-on for a paired [`meta/muse-gadget-sdk`](https://github.com/meta/muse-gadget-sdk) ESP32-S3 |
 | [`AGENTS.md`](AGENTS.md) | Detailed setup, build, cross-OS commands, and safety rules for AI agents |
 
 ## What you need

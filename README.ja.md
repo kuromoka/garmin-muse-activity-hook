@@ -18,8 +18,8 @@ flowchart LR
 | パス | 役割 |
 |---|---|
 | `source/`, `resources/`, `manifest.xml` | 最小構成の Connect IQ ウォッチアプリ（保存時に 1 回だけ POST） |
-| [`worker/`](worker/README.md) | 送信・受信用にトークンを分けた超ミニ Cloudflare Worker 郵便受け |
-| [`esp32/`](esp32/README.md) | ペアリング済み [`meta/muse-gadget-sdk`](https://github.com/meta/muse-gadget-sdk) ESP32-S3 用ポーラー |
+| [`worker/`](worker/) | 送信・受信用にトークンを分けた超ミニ Cloudflare Worker 郵便受け |
+| [`esp32/`](esp32/) | ペアリング済み [`meta/muse-gadget-sdk`](https://github.com/meta/muse-gadget-sdk) ESP32-S3 用ポーラー |
 | [`AGENTS.md`](AGENTS.md) | AI エージェント向けの詳細手順・OS 別コマンド・安全ルール |
 
 ## 必要なもの
