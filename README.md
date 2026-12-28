@@ -1,8 +1,32 @@
 # garmin-muse-activity-hook
 
-A minimal **Garmin Connect IQ** watch app and Python webhook receiver that sends a single HTTP `POST` whenever an activity is saved on the watch (`Toybox.Background.registerForActivityCompletedEvent`).
+**English** · [日本語](README.ja.md)
 
-### Supported devices (`manifest.xml`)
+Trigger **Meta Muse** automatically when you save an activity on a **Garmin** watch — with **no always-on PC**, **no Raspberry Pi**, **no router port forwarding**, and **no Muse credentials stored in the cloud**.
+
+- A tiny **Connect IQ watch app** (`Toybox.Background.registerForActivityCompletedEvent`) sends a single HTTPS `POST /event` when an activity is saved.
+- A minimal **Cloudflare Worker inbox** (`worker/`) queues the event using separate write/read tokens (holds zero Muse or Garmin API credentials).
+- An **ESP32-S3** already paired via [`meta/muse-gadget-sdk`](https://github.com/meta/muse-gadget-sdk) (`esp32/`) polls `GET /poll` over outbound HTTPS and forwards the event directly into Muse over its existing encrypted session (`POST /chat/stream`).
+- Muse reads the full workout stats (distance, pace, heart rate, GPS) from Garmin's official read-only Personal API using [`gadget-garmin-personal-api`](https://github.com/meta/muse-gadget-sdk/blob/main/skills/gadget-garmin-personal-api/SKILL.md).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Watch["Garmin watch (Activity Hook)"] -->|"activity saved: onActivityCompleted"| GCM["Garmin Connect Mobile (4G/5G)"]
+    GCM -->|"HTTPS POST /event?token=EVENT_TOKEN"| Worker["worker/ (Cloudflare Worker inbox)"]
+    ESP["ESP32-S3 (esp32/garmin_inbox.c)"] -->|"outbound HTTPS GET /poll (15s)"| Worker
+    ESP -->|"POST /chat/stream (main or side chat)"| Muse["Muse"]
+    Muse -->|"gadget-garmin-personal-api (read-only)"| API["Garmin Connect Personal API"]
+```
+
+### Repository layout
+
+- `source/`, `resources/`, `manifest.xml`, `monkey.jungle` — Garmin Connect IQ watch app
+- [`worker/`](worker/README.md) — ~180-line Cloudflare Worker inbox (SQLite Durable Object)
+- [`esp32/`](esp32/README.md) — polling add-on for `meta/muse-gadget-sdk/esp32`
+
+### Supported watches (`manifest.xml`)
 
 - **Forerunner:** `fr255`, `fr255m`, `fr255s`, `fr255sm`, `fr265`, `fr265s`, `fr57042mm`, `fr57047mm`, `fr955`, `fr965`, `fr970`
 - **Fenix / Epix:** `fenix7`, `fenix7s`, `fenix7x`, `fenix843mm`, `fenix847mm`, `epix2`
@@ -10,115 +34,80 @@ A minimal **Garmin Connect IQ** watch app and Python webhook receiver that sends
 
 Other Connect IQ `3.0.10+` watches can be added in `manifest.xml` under `<iq:products>`.
 
-- No watch face changes
-- No Data Field slot
-- No polling timer (fires only when an activity is completed)
-- No bundled images or third-party avatar assets
-
-Open the app once after installing to register the background hook. After that it stays closed and notifies your webhook whenever an activity finishes.
-
-Pair it with [`meta/muse-gadget-sdk`](https://github.com/meta/muse-gadget-sdk)'s [`gadget-garmin-personal-api`](https://github.com/meta/muse-gadget-sdk/blob/main/skills/gadget-garmin-personal-api/SKILL.md) skill so Muse gets notified right after a run and reads the full workout stats (distance, pace, heart rate, GPS) from Garmin's official Personal API.
-
-## Architecture
-
-Two forwarding options are included — pick whichever matches your hardware:
-
-### Option A: PC-free 24/7 (Cloudflare Worker + ESP32-S3) — *recommended*
-
-No always-on PC, no Raspberry Pi, no router port forwarding, and **no Muse credentials stored in Cloudflare**.
-
-```mermaid
-flowchart LR
-    Watch["Garmin watch (Activity Hook)"] -->|"onActivityCompleted"| GCM["Garmin Connect Mobile (4G/5G)"]
-    GCM -->|"HTTPS POST /event?token=EVENT_TOKEN"| Worker["worker/ (Cloudflare Worker inbox)"]
-    ESP["ESP32-S3 (esp32/garmin_inbox.c)"] -->|"outbound HTTPS GET /poll (15s)"| Worker
-    ESP -->|"POST /chat/stream (main or side chat)"| Muse["Muse"]
-    Muse -->|"gadget-garmin-personal-api"| API["Garmin Connect Personal API"]
-```
-
-- [`worker/`](worker/README.md) — ~180-line Cloudflare Worker (SQLite Durable Object) with separate `EVENT_TOKEN` / `POLL_TOKEN`
-- [`esp32/`](esp32/README.md) — small `muse-gadget-sdk` add-on that polls `/poll` and forwards events over your already-paired ESP32-S3 session
-- Configurable destination via `CONFIG_GARMIN_INBOX_SESSION_ID`:
-  - `""` (empty) → main Muse chat
-  - New UUID (`uuidgen | tr '[:upper:]' '[:lower:]'`) → auto-creates a dedicated running side chat on first event
-  - Existing side-chat session ID → posts into that existing side chat
-
-### Option B: Linux / Raspberry Pi (`bridge/` + `musegadget`)
-
-```mermaid
-flowchart LR
-    Watch["Garmin watch (Activity Hook)"] -->|"activity saved: onActivityCompleted(sport, subSport)"| Hook["HTTPS POST /event?token=..."]
-    Hook --> Bridge["activity_hook_bridge.py (stdlib only)"]
-    Bridge -->|"optional: musegadget send-user-msg --session-id"| Muse["Muse side chat"]
-    Muse -->|"gadget-garmin-personal-api (read-only)"| API["Garmin Connect Personal API"]
-```
-
 ---
 
-## Quick Start
+## Setup
 
-### 1. Start the webhook bridge
+### 1. Deploy the Cloudflare Worker inbox
 
-Python 3.9+ standard library only. The bridge holds no Muse credentials (same pattern as `linux/examples/pebble_ring_bridge.py` in `meta/muse-gadget-sdk`).
-
-```sh
-git clone https://github.com/kuromoka/garmin-muse-activity-hook.git
-cd garmin-muse-activity-hook
-
-umask 077 && openssl rand -hex 24 > ./secret
-
-HOOK_SECRET_FILE=./secret \
-HOOK_HOST=127.0.0.1 \
-HOOK_PORT=8788 \
-python3 bridge/activity_hook_bridge.py
-```
-
-#### Environment variables
-
-| Variable | Required | Default | Description |
-|---|---|---|---|
-| `HOOK_SECRET_FILE` | Yes | — | Path to a file containing the shared webhook token (refuses to start if empty). |
-| `HOOK_HOST` | No | `127.0.0.1` | Bind address. |
-| `HOOK_PORT` | No | `8788` | Listening TCP port. |
-| `HOOK_MUSE_SESSION_ID` | No | *(unset)* | Side-chat session ID for forwarding via `musegadget send-user-msg`. When unset, logs received events and returns `200 OK` without forwarding. |
-| `MUSEGADGET` | No | `musegadget` | Path to the `musegadget` binary used when `HOOK_MUSE_SESSION_ID` is set. |
-
-### 2. Expose the bridge over HTTPS
-
-Real Garmin watches require **HTTPS with a valid certificate chain** (plain HTTP works only in the Connect IQ simulator). For a quick test you can use a Cloudflare Quick Tunnel:
+See [`worker/README.md`](worker/README.md) for details.
 
 ```sh
-cloudflared tunnel --url http://127.0.0.1:8788
+cd worker
+cp wrangler.jsonc.example wrangler.jsonc
+# Replace "garmin-inbox-REPLACE-WITH-RANDOM-SUFFIX" with e.g. garmin-inbox-$(openssl rand -hex 5)
+
+umask 077
+printf 'EVENT_TOKEN=%s\nPOLL_TOKEN=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > .dev.vars
+
+npx wrangler login
+npx wrangler deploy --minify --secrets-file .dev.vars
 ```
 
-Note the printed URL (e.g. `https://<random>.trycloudflare.com`). Your webhook endpoint is:
+Note your deployed Worker URL: `https://<your-worker>.workers.dev`.
+Do not commit `worker/wrangler.jsonc` or `worker/.dev.vars`.
 
-```text
-https://<random>.trycloudflare.com/event
-```
-
-For permanent hosting, use Tailscale Funnel, a reverse proxy with TLS, or a small Linux host such as a Raspberry Pi.
-
-Quick sanity check before flashing the watch:
+Quick sanity check:
 
 ```sh
-# Health check (no token required)
-curl http://127.0.0.1:8788/health
+BASE="https://<your-worker>.workers.dev"
+EVENT_TOKEN=$(grep '^EVENT_TOKEN=' .dev.vars | cut -d= -f2-)
+POLL_TOKEN=$(grep '^POLL_TOKEN=' .dev.vars | cut -d= -f2-)
 
-# Should return 401 without a token
-curl -i -X POST http://127.0.0.1:8788/event \
+curl "$BASE/health"                                        # 200 {"ok":true}
+curl -i -X POST "$BASE/event" \
   -H 'Content-Type: application/json' \
-  -d '{"event":"activity_completed","sport":1,"sub_sport":0}'
+  -d '{"event":"activity_completed","sport":1}'            # 401 unauthorized
 
-# Should return 200 with the token
-curl -i -X POST "http://127.0.0.1:8788/event?token=$(cat ./secret)" \
+curl -i -X POST "$BASE/event" \
+  -H "Authorization: Bearer $EVENT_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"event":"activity_completed","sport":1,"sub_sport":0}'
+  -d '{"event":"activity_completed","sport":1,"sub_sport":0}'  # 200 queued
+
+curl -i "$BASE/poll" -H "Authorization: Bearer $POLL_TOKEN"    # 200 JSON (pops event)
+curl -i "$BASE/poll" -H "Authorization: Bearer $POLL_TOKEN"    # 204 empty
 ```
 
-### 3. Build the Connect IQ app
+### 2. Add polling to your paired ESP32-S3 (`muse-gadget-sdk`)
 
-Requires the [Garmin Connect IQ SDK](https://developer.garmin.com/connect-iq/sdk/) (tested with SDK `9.2.0` and `9.3.1` using the `fr265` device profile) and Java (ARM64 OpenJDK on Apple Silicon Macs).
+First pair your ESP32-S3 (e.g. ESP32-S3-DevKitC-1) with Muse using the [Muse Gadget Web Flasher](https://meta.github.io/muse-gadget-sdk/).
+
+Then follow [`esp32/README.md`](esp32/README.md) to copy `esp32/garmin_inbox.{h,c}` into `muse-gadget-sdk/esp32/main/` and configure `~/.config/garmin/sdkconfig.garmin_inbox` (`chmod 600`):
+
+```ini
+CONFIG_GARMIN_INBOX_ENABLE=y
+CONFIG_GARMIN_INBOX_POLL_URL="https://<your-worker>.workers.dev/poll"
+CONFIG_GARMIN_INBOX_POLL_TOKEN="<POLL_TOKEN>"
+CONFIG_GARMIN_INBOX_POLL_INTERVAL_S=15
+
+# Destination chat in Muse:
+#   ""                         -> main Muse chat
+#   new lowercase UUID         -> creates a dedicated side chat on first event
+#   existing side-chat ID      -> posts into that existing side chat
+CONFIG_GARMIN_INBOX_SESSION_ID=""
+```
+
+To generate a new side-chat UUID:
+
+```sh
+uuidgen | tr '[:upper:]' '[:lower:]'
+```
+
+Build with ESP-IDF `v6.0.3` and flash **only** `0x20000` so your existing Wi-Fi and Muse pairing in NVS are preserved (full command in [`esp32/README.md`](esp32/README.md)).
+
+### 3. Build and install the Garmin watch app
+
+Requires the [Garmin Connect IQ SDK](https://developer.garmin.com/connect-iq/sdk/) (tested with SDK `9.3.1`) and Java (ARM64 OpenJDK on Apple Silicon Macs).
 
 1. Create a developer signing key (first time only; keep it out of git):
 
@@ -127,22 +116,23 @@ Requires the [Garmin Connect IQ SDK](https://developer.garmin.com/connect-iq/sdk
    openssl pkcs8 -topk8 -inform PEM -outform DER -in developer_key.pem -out developer_key.der -nocrypt
    ```
 
-2. Temporarily set `webhookUrl` and `apiToken` in `resources/settings/properties.xml`:
+2. Temporarily set `webhookUrl` and `apiToken` (`EVENT_TOKEN` from `worker/.dev.vars`) in `resources/settings/properties.xml`:
 
    ```xml
    <properties>
-       <property id="webhookUrl" type="string">https://your-host.example/event</property>
-       <property id="apiToken" type="string">YOUR_SECRET_TOKEN</property>
+       <property id="webhookUrl" type="string">https://<your-worker>.workers.dev/event</property>
+       <property id="apiToken" type="string">YOUR_EVENT_TOKEN</property>
    </properties>
    ```
 
-   *(Do not commit your real URL or token.)*
+   *(Do not commit your real URL or token — restore `properties.xml` after compiling.)*
 
-3. Compile for Forerunner 265 (`-d fr265s` for 265S):
+3. Compile for your watch device ID from `manifest.xml` (example below uses `fr265` for Forerunner 265):
 
    ```sh
+   # Example: Forerunner 265 (-d fr265)
    monkeyc -f monkey.jungle \
-     -o build/garmin-activity-hook-fr265.prg \
+     -o build/activity-hook-fr265.prg \
      -d fr265 \
      -y developer_key.der \
      -w -l 3
@@ -151,32 +141,16 @@ Requires the [Garmin Connect IQ SDK](https://developer.garmin.com/connect-iq/sdk
    On Apple Silicon Macs where `monkeyc` picks up an old Intel JDK, invoke `monkeybrains.jar` directly with Homebrew OpenJDK:
 
    ```sh
+   # Example: Forerunner 265 (-d fr265)
    /opt/homebrew/opt/openjdk/bin/java -jar /path/to/connectiq-sdk/bin/monkeybrains.jar \
-     -f monkey.jungle -o build/garmin-activity-hook-fr265.prg -d fr265 -y developer_key.der -w -l 3
+     -f monkey.jungle -o build/activity-hook-fr265.prg -d fr265 -y developer_key.der -w -l 3
    ```
 
-### Testing in the Connect IQ Simulator
+4. Sideload the built `.prg` into `GARMIN/Apps/` over a **data-capable** USB cable.
+   - **macOS:** Recent Garmin watches use **MTP**, not USB mass storage. Use OpenMTP or `libmtp` (`mtp-folders` to find the `GARMIN/Apps` folder ID, then `mtp-sendfile build/activity-hook-<device>.prg <folder-id>`).
+   - **Important when updating:** Delete the old `GARMIN/Apps/SETTINGS/activity-hook-<device>.SET` (and `.BKR` if present) before copying a rebuilt `.prg` with a new URL or token.
 
-With the simulator open (`connectiq`), load the built `.prg` using `monkeydo` (replace `fr265` with any target device ID above):
-
-```sh
-monkeydo build/garmin-activity-hook-fr265.prg fr265
-```
-
-In the simulator, trigger **Simulation → Background Events → Activity Completed** to test firing `onActivityCompleted` against a running local bridge (plain HTTP works in the simulator).
-
-### 4. Sideload onto Forerunner 265
-
-1. Connect the watch directly to your computer with a **data-capable** USB cable (charge-only cables will not enumerate).
-2. Copy `build/garmin-activity-hook-fr265.prg` into `GARMIN/Apps/`.
-   - **macOS:** Forerunner 265 uses **MTP**, not USB mass storage. Use OpenMTP or `libmtp` (`mtp-folders` to find the `GARMIN/Apps` folder ID, then `mtp-sendfile build/garmin-activity-hook-fr265.prg <folder-id>`).
-3. **Important when updating:** Garmin watches keep the existing `GARMIN/Apps/SETTINGS/garmin-activity-hook-fr265.SET` file when overwriting a `.prg`. Delete the old `.SET` file before copying a rebuilt `.prg` with a new `webhookUrl` or `apiToken`.
-
-### 5. Register the hook once on the watch (required)
-
-1. Unplug the USB cable so the watch imports the `.prg`.
-2. Open the activity list and launch **Activity Hook** once.
-3. Confirm the screen shows **`Hook OK`** in green. You can now exit the app and use your watch normally.
+5. **Register the hook once on the watch (required):** Unplug USB, launch **Activity Hook** once, and confirm it shows **`Hook OK`** in green.
 
 | Screen message | Meaning |
 |---|---|
@@ -187,86 +161,56 @@ In the simulator, trigger **Simulation → Background Events → Activity Comple
 | `Sent HTTP 200` | Last completed activity webhook succeeded. |
 | `Err HTTP <code>` | Last webhook failed (see Troubleshooting below). |
 
-### 6. Test with a short activity
+### 4. Connect Garmin Personal API in Muse
 
-Start a short Indoor Run (5–10 seconds), stop it, and **save** it while the watch is connected to Garmin Connect on your phone over Bluetooth.
+Give Muse the [`gadget-garmin-personal-api`](https://github.com/meta/muse-gadget-sdk/blob/main/skills/gadget-garmin-personal-api/SKILL.md) skill and store your Personal API key securely (not in chat). When the watch saves an activity, the ESP32-S3 wakes Muse within ~15 seconds and Muse fetches and summarizes the full workout.
 
-The bridge receives:
-
-```json
-{
-  "event": "activity_completed",
-  "sport": 1,
-  "sub_sport": 0
-}
-```
-
-And logs:
-
-```text
-INFO received activity_completed (sport=running)
-```
-
-Opening **Activity Hook** afterwards displays `Sent HTTP 200`.
+> **Note:** When using Muse's Secure Credentials Store to supply the token-exchange header directly, Garmin expects the `ApiKey ` prefix (`ApiKey <your-key>`).
 
 ---
 
-## Connecting to Muse (`meta/muse-gadget-sdk`)
+## Testing in the Connect IQ Simulator
 
-1. Run `bridge/activity_hook_bridge.py` on a Linux host with a paired `musegadget` service (e.g. a Raspberry Pi Home Link).
-2. Pick or create a dedicated side-chat UUID and set `HOOK_MUSE_SESSION_ID=<uuid>`.
-3. When an activity completes, the bridge runs:
-
-   ```text
-   musegadget send-user-msg --session-id <uuid> -
-   ```
-
-   with a short message such as:
-
-   ```text
-   Garmin activity completed (running). Please check the latest activity via Garmin Connect Personal API and summarize it.
-   ```
-
-4. Give Muse the [`gadget-garmin-personal-api`](https://github.com/meta/muse-gadget-sdk/blob/main/skills/gadget-garmin-personal-api/SKILL.md) skill so it fetches the synced workout details safely using Garmin's official read-only Personal API.
-
----
-
-## Running Bridge Tests
+With the simulator open (`connectiq`), load a built `.prg` (example: `fr265`):
 
 ```sh
-PYTHONPATH=bridge python3 -m unittest discover -s bridge -v
+# Example: Forerunner 265
+monkeydo build/activity-hook-fr265.prg fr265
 ```
+
+Trigger **Simulation → Background Events → Activity Completed** to test firing `onActivityCompleted`.
 
 ---
 
 ## Troubleshooting
 
-- **`Err HTTP -104` (`BLE_CONNECTION_UNAVAILABLE`)**: The watch was not connected to Garmin Connect over Bluetooth when the event fired (common immediately after unplugging USB). Wait until Garmin Connect shows the watch as connected.
-- **`Err HTTP -300` (`NETWORK_REQUEST_TIMED_OUT`)**: The bridge URL is unreachable from the phone, the tunnel is stopped, or an old `.SET` file still points to a previous URL. Verify `https://your-host/health` from your phone's browser.
-- **`401 Unauthorized`**: `apiToken` in the watch app does not match `HOOK_SECRET_FILE` on the bridge.
-- **Connect IQ Simulator exits silently with code `255` on macOS**: Check for a stale lock file at `~/Sim-$USER` containing an old PID that the OS later reused for another process. Remove `~/Sim-$USER` while no simulator is running and launch `ConnectIQ.app` via `open -a` (the `connectiq` wrapper).
-- **Query parameter auth**: `activity_hook_bridge.py` accepts `Authorization: Bearer <token>`, `X-Hook-Token: <token>`, and `?token=<token>`. The watch sends `?token=<token>` for reliability across Garmin Connect proxies; the bridge intentionally omits query strings from its logs.
+- **`Err HTTP -104` (`BLE_CONNECTION_UNAVAILABLE`)**: The watch was not connected to Garmin Connect over Bluetooth when the event fired (common right after unplugging USB).
+- **`Err HTTP -300` (`NETWORK_REQUEST_TIMED_OUT`)**: The Worker URL is unreachable from the phone, or an old `.SET` file still points to a previous URL. Check `https://<your-worker>.workers.dev/health` from your phone's browser.
+- **`401 Unauthorized`**: `apiToken` in the watch app does not match `EVENT_TOKEN`, or `CONFIG_GARMIN_INBOX_POLL_TOKEN` does not match `POLL_TOKEN`.
+- **Android battery optimization**: Set Garmin Connect to *Unrestricted* background usage so webhooks fire promptly after saving.
+- **Connect IQ Simulator exits silently with code `255` on macOS**: Check for a stale lock file at `~/Sim-$USER` containing an old PID reused by another process. Remove `~/Sim-$USER` while no simulator is running and launch `ConnectIQ.app` via `open -a`.
+- **ESP32-S3 firmware does not run `garmin_inbox`**: Make sure `#include "sdkconfig.h"` is present at the top of `garmin_inbox.c` and delete `build-garmin-s3/sdkconfig` when adding new Kconfig options.
 
 ## Security Notes
 
-- Keep `secret`, `developer_key.pem`, `developer_key.der`, and any Personal API keys out of git and chat logs.
-- Always expose the bridge over HTTPS with a strong random token.
-- The bridge enforces a 16 KiB body limit, constant-time token comparison (`hmac.compare_digest`), and accepts only `{"event": "activity_completed"}`.
+- Never commit `worker/wrangler.jsonc`, `worker/.dev.vars`, `~/.config/garmin/sdkconfig.garmin_inbox`, `developer_key.{pem,der}`, or Personal API keys.
+- Use a random Worker name and two separate 256-bit tokens (`EVENT_TOKEN` and `POLL_TOKEN`).
+- The Worker enforces `crypto.subtle.timingSafeEqual`, a 2 KiB payload cap, `{"event":"activity_completed"}` validation, a 6 req/min rate limit, and a 24-hour TTL. It stores no Muse or Garmin credentials and no workout metrics (only `sport` and `sub_sport` IDs).
 
 ## Verification Status
 
-- **Simulator (`fr265`, Connect IQ SDK `9.3.1`):** Verified end-to-end (`Simulation → Background Events → Activity Completed` → local HTTP `POST /event` → `INFO received activity_completed (sport=running)`).
-- **Real hardware (`Forerunner 265`, FW `2952`) → `activity_hook_bridge.py`:** Verified end-to-end (`onActivityCompleted` → Garmin Connect Mobile → `cloudflared` HTTPS tunnel → `INFO received activity_completed (sport=walking)`).
-- **Real Cloudflare Worker inbox (`worker/`) + ESP32-S3 (`esp32/garmin_inbox.c`) → live Muse:** Verified end-to-end (`POST /event` → Worker `200` → ESP32-S3 `GET /poll` `200`/`204` → Muse main chat received `Garmin activity completed (running)` while preserving existing NVS pairing).
-- **Side-chat routing (`CONFIG_GARMIN_INBOX_SESSION_ID`):** Implemented and configurable (main chat, new UUID, or existing session ID); not yet flashed/tested with a non-empty `session_id` in this repo.
+- **Connect IQ Simulator (example: `fr265`, SDK `9.3.1`):** Verified `onActivityCompleted` → `POST /event` (`sport=running`).
+- **Real hardware (example: Forerunner 265, FW `2952`):** Verified `onActivityCompleted` → Garmin Connect Mobile → HTTPS `POST /event` (`sport=walking`).
+- **Cloudflare Worker inbox (`worker/`) + ESP32-S3 (`esp32/garmin_inbox.c`) → live Muse:** Verified end-to-end (`POST /event` `200` → ESP32-S3 `GET /poll` `200`/`204` → Muse main chat received `Garmin activity completed (running)` while preserving existing NVS pairing).
+- **Garmin Personal API in live Muse:** Verified retrieving and summarizing saved activities via `gadget-garmin-personal-api`.
+- **Side-chat routing (`CONFIG_GARMIN_INBOX_SESSION_ID`):** Build verified with ESP-IDF `v6.0.3` (`esp32s3`); flashing with a non-empty `session_id` has not yet been tested on hardware.
 - **Other devices in `manifest.xml`:** Build verified with `-l 3`; not yet tested on hardware.
-- **Linux `musegadget send-user-msg` forwarding:** Not yet verified in this repo (requires a Linux/BlueZ host paired with the Muse app).
 
 ## Limitations
 
-- `onActivityCompleted` provides only numeric `sport` and `subSport` IDs. Detailed metrics (distance, pace, heart rate, GPS) must be fetched from Garmin Connect after sync (e.g. via Garmin's Personal API).
-- The app must be opened once after sideloading to register the background event.
-- Forwarding directly into a live Muse side chat requires a paired `musegadget` service running alongside the bridge (the watch itself cannot act as a BLE peripheral because Connect IQ `Toybox.BluetoothLowEnergy` is central-only).
+- `onActivityCompleted` supplies only numeric `sport` and `subSport` IDs. Detailed metrics must be fetched from Garmin Connect after sync (e.g. via the Personal API).
+- The watch app must be opened once after sideloading to register the background event.
+- Garmin Connect IQ `Toybox.BluetoothLowEnergy` is central-only, so the watch cannot pair directly as a Muse BLE peripheral.
 
 ## License
 
