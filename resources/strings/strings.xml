@@ -1,0 +1,5 @@
+<strings>
+    <string id="AppName">Activity Hook</string>
+    <string id="SettingWebhookUrl">Webhook URL (HTTPS on device)</string>
+    <string id="SettingApiToken">API Token (optional)</string>
+</strings>

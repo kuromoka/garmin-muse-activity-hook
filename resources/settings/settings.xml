@@ -1,0 +1,8 @@
+<settings>
+    <setting propertyKey="@Properties.webhookUrl" title="@Strings.SettingWebhookUrl">
+        <settingConfig type="alphaNumeric" />
+    </setting>
+    <setting propertyKey="@Properties.apiToken" title="@Strings.SettingApiToken">
+        <settingConfig type="alphaNumeric" />
+    </setting>
+</settings>

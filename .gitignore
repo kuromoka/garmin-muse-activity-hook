@@ -1,0 +1,22 @@
+# Build artifacts & signing keys
+build/
+*.prg
+*.iq
+*.der
+*.pem
+*.key
+*.p12
+
+# Local secrets
+.env
+.env.*
+secret
+*.token
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# OS
+.DS_Store
