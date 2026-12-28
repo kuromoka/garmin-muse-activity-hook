@@ -13,15 +13,12 @@ Pair it with [`meta/muse-gadget-sdk`](https://github.com/meta/muse-gadget-sdk)'s
 
 ## Architecture
 
-```text
-Garmin Forerunner 265 (Activity Hook watch-app)
-  activity saved ──► onActivityCompleted(sport, subSport)
-                       │ HTTPS POST /event?token=...
-                       ▼
-bridge/activity_hook_bridge.py (Python stdlib only, no Muse credentials)
-  ──► optional: musegadget send-user-msg --session-id <ID> -
-                       ▼
-Muse side chat ──► reads full activity via Garmin Personal API
+```mermaid
+flowchart LR
+    Watch["Garmin Forerunner 265 (Activity Hook)"] -->|"activity saved: onActivityCompleted(sport, subSport)"| Hook["HTTPS POST /event?token=..."]
+    Hook --> Bridge["activity_hook_bridge.py (stdlib only)"]
+    Bridge -->|"optional: musegadget send-user-msg --session-id"| Muse["Muse side chat"]
+    Muse -->|"gadget-garmin-personal-api (read-only)"| API["Garmin Connect Personal API"]
 ```
 
 ---
