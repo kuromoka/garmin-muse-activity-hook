@@ -21,9 +21,33 @@ Pair it with [`meta/muse-gadget-sdk`](https://github.com/meta/muse-gadget-sdk)'s
 
 ## Architecture
 
+Two forwarding options are included — pick whichever matches your hardware:
+
+### Option A: PC-free 24/7 (Cloudflare Worker + ESP32-S3) — *recommended*
+
+No always-on PC, no Raspberry Pi, no router port forwarding, and **no Muse credentials stored in Cloudflare**.
+
 ```mermaid
 flowchart LR
-    Watch["Garmin Forerunner 265 (Activity Hook)"] -->|"activity saved: onActivityCompleted(sport, subSport)"| Hook["HTTPS POST /event?token=..."]
+    Watch["Garmin watch (Activity Hook)"] -->|"onActivityCompleted"| GCM["Garmin Connect Mobile (4G/5G)"]
+    GCM -->|"HTTPS POST /event?token=EVENT_TOKEN"| Worker["worker/ (Cloudflare Worker inbox)"]
+    ESP["ESP32-S3 (esp32/garmin_inbox.c)"] -->|"outbound HTTPS GET /poll (15s)"| Worker
+    ESP -->|"POST /chat/stream (main or side chat)"| Muse["Muse"]
+    Muse -->|"gadget-garmin-personal-api"| API["Garmin Connect Personal API"]
+```
+
+- [`worker/`](worker/README.md) — ~180-line Cloudflare Worker (SQLite Durable Object) with separate `EVENT_TOKEN` / `POLL_TOKEN`
+- [`esp32/`](esp32/README.md) — small `muse-gadget-sdk` add-on that polls `/poll` and forwards events over your already-paired ESP32-S3 session
+- Configurable destination via `CONFIG_GARMIN_INBOX_SESSION_ID`:
+  - `""` (empty) → main Muse chat
+  - New UUID (`uuidgen | tr '[:upper:]' '[:lower:]'`) → auto-creates a dedicated running side chat on first event
+  - Existing side-chat session ID → posts into that existing side chat
+
+### Option B: Linux / Raspberry Pi (`bridge/` + `musegadget`)
+
+```mermaid
+flowchart LR
+    Watch["Garmin watch (Activity Hook)"] -->|"activity saved: onActivityCompleted(sport, subSport)"| Hook["HTTPS POST /event?token=..."]
     Hook --> Bridge["activity_hook_bridge.py (stdlib only)"]
     Bridge -->|"optional: musegadget send-user-msg --session-id"| Muse["Muse side chat"]
     Muse -->|"gadget-garmin-personal-api (read-only)"| API["Garmin Connect Personal API"]
@@ -232,9 +256,11 @@ PYTHONPATH=bridge python3 -m unittest discover -s bridge -v
 ## Verification Status
 
 - **Simulator (`fr265`, Connect IQ SDK `9.3.1`):** Verified end-to-end (`Simulation → Background Events → Activity Completed` → local HTTP `POST /event` → `INFO received activity_completed (sport=running)`).
-- **Real hardware (`Forerunner 265`, FW `2952`):** Verified end-to-end (`onActivityCompleted` → Garmin Connect Mobile → `cloudflared` HTTPS tunnel → `activity_hook_bridge.py` → `INFO received activity_completed (sport=walking)`).
+- **Real hardware (`Forerunner 265`, FW `2952`) → `activity_hook_bridge.py`:** Verified end-to-end (`onActivityCompleted` → Garmin Connect Mobile → `cloudflared` HTTPS tunnel → `INFO received activity_completed (sport=walking)`).
+- **Real Cloudflare Worker inbox (`worker/`) + ESP32-S3 (`esp32/garmin_inbox.c`) → live Muse:** Verified end-to-end (`POST /event` → Worker `200` → ESP32-S3 `GET /poll` `200`/`204` → Muse main chat received `Garmin activity completed (running)` while preserving existing NVS pairing).
+- **Side-chat routing (`CONFIG_GARMIN_INBOX_SESSION_ID`):** Implemented and configurable (main chat, new UUID, or existing session ID); not yet flashed/tested with a non-empty `session_id` in this repo.
 - **Other devices in `manifest.xml`:** Build verified with `-l 3`; not yet tested on hardware.
-- **Live Muse forwarding (`musegadget send-user-msg`):** Not yet verified in this repo (requires a Linux/BlueZ host paired with the Muse app).
+- **Linux `musegadget send-user-msg` forwarding:** Not yet verified in this repo (requires a Linux/BlueZ host paired with the Muse app).
 
 ## Limitations
 

@@ -1,0 +1,24 @@
+config GARMIN_INBOX_ENABLE
+    bool "Poll Garmin inbox Worker and forward completed activities to Muse"
+    default n
+
+config GARMIN_INBOX_POLL_URL
+    string "Garmin inbox /poll HTTPS URL"
+    depends on GARMIN_INBOX_ENABLE
+    default ""
+
+config GARMIN_INBOX_POLL_TOKEN
+    string "Garmin inbox POLL_TOKEN"
+    depends on GARMIN_INBOX_ENABLE
+    default ""
+
+config GARMIN_INBOX_POLL_INTERVAL_S
+    int "Garmin inbox poll interval in seconds"
+    depends on GARMIN_INBOX_ENABLE
+    range 5 300
+    default 15
+
+config GARMIN_INBOX_SESSION_ID
+    string "Optional Muse side-chat session ID (UUID)"
+    depends on GARMIN_INBOX_ENABLE
+    default ""

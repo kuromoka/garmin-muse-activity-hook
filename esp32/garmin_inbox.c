@@ -1,0 +1,194 @@
+// Copyright (c) 2026 kuromoka
+// Licensed under the MIT License (see LICENSE).
+
+#include "sdkconfig.h"
+#include "garmin_inbox.h"
+
+#if CONFIG_GARMIN_INBOX_ENABLE
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "cJSON.h"
+#include "esp_crt_bundle.h"
+#include "esp_http_client.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+#include "identity.h"
+#include "noise_control.h"
+#include "wifi_mgr.h"
+
+static const char *TAG = "garmin_inbox";
+
+#define POLL_BUF_SIZE 512
+#define CHAT_BODY_SIZE 640
+
+typedef struct {
+    char buf[POLL_BUF_SIZE];
+    size_t len;
+} poll_resp_t;
+
+static esp_err_t http_event_handler(esp_http_client_event_t *evt) {
+    if (evt->event_id == HTTP_EVENT_ON_DATA && evt->user_data && evt->data && evt->data_len > 0) {
+        poll_resp_t *resp = (poll_resp_t *)evt->user_data;
+        size_t avail = sizeof(resp->buf) - 1 - resp->len;
+        size_t copy = (size_t)evt->data_len < avail ? (size_t)evt->data_len : avail;
+        if (copy > 0) {
+            memcpy(resp->buf + resp->len, evt->data, copy);
+            resp->len += copy;
+            resp->buf[resp->len] = '\0';
+        }
+    }
+    return ESP_OK;
+}
+
+static void on_chat_reply(void *ctx, int status, const uint8_t *data, size_t len, bool end) {
+    (void)ctx;
+    (void)data;
+    (void)len;
+    if (end) {
+        ESP_LOGI(TAG, "POST /chat/stream finished (status=%d)", status);
+    }
+}
+
+static bool send_to_muse(const char *sport_name) {
+    const char *node = identity_paired_node_id();
+    if (!node || !node[0]) {
+        ESP_LOGW(TAG, "no paired node id yet");
+        return false;
+    }
+    char safe_sport[32];
+    size_t si = 0;
+    for (const char *p = sport_name && sport_name[0] ? sport_name : "activity";
+         *p && si < sizeof(safe_sport) - 1; p++) {
+        char c = *p;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_') {
+            safe_sport[si++] = c;
+        }
+    }
+    safe_sport[si] = '\0';
+
+    char body[CHAT_BODY_SIZE];
+    int n;
+    if (CONFIG_GARMIN_INBOX_SESSION_ID[0]) {
+        n = snprintf(
+            body, sizeof(body),
+            "{\"node_id\":\"%s\",\"session_id\":\"%s\","
+            "\"message\":\"Garmin activity completed (%s). "
+            "Please check the latest activity via Garmin Connect Personal API and summarize it in Japanese.\","
+            "\"output_modality\":\"text\"}",
+            node, CONFIG_GARMIN_INBOX_SESSION_ID, safe_sport[0] ? safe_sport : "activity");
+    } else {
+        n = snprintf(
+            body, sizeof(body),
+            "{\"node_id\":\"%s\",\"message\":\"Garmin activity completed (%s). "
+            "Please check the latest activity via Garmin Connect Personal API and summarize it in Japanese.\","
+            "\"output_modality\":\"text\"}",
+            node, safe_sport[0] ? safe_sport : "activity");
+    }
+    if (n <= 0 || (size_t)n >= sizeof(body)) {
+        ESP_LOGW(TAG, "chat body truncated");
+        return false;
+    }
+
+    static const char *const headers[] = {"Content-Type", "application/json", NULL};
+    int64_t id = noise_ctrl_req_open("POST", "/chat/stream", headers, false, on_chat_reply, NULL);
+    if (!id) {
+        ESP_LOGW(TAG, "noise_ctrl_req_open failed");
+        return false;
+    }
+    if (!noise_ctrl_req_send(id, body, (size_t)n, true, 0)) {
+        noise_ctrl_req_cancel(id);
+        ESP_LOGW(TAG, "noise_ctrl_req_send failed");
+        return false;
+    }
+    ESP_LOGI(TAG, "forwarded activity_completed (%s) to Muse", safe_sport);
+    return true;
+}
+
+static void poll_once(void) {
+    static poll_resp_t resp;
+    memset(&resp, 0, sizeof(resp));
+
+    esp_http_client_config_t cfg = {
+        .url = CONFIG_GARMIN_INBOX_POLL_URL,
+        .method = HTTP_METHOD_GET,
+        .timeout_ms = 10000,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+        .event_handler = http_event_handler,
+        .user_data = &resp,
+    };
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    if (!client) {
+        ESP_LOGW(TAG, "http client init failed");
+        return;
+    }
+
+    static char auth_hdr[192];
+    int hn = snprintf(auth_hdr, sizeof(auth_hdr), "Bearer %s", CONFIG_GARMIN_INBOX_POLL_TOKEN);
+    if (hn > 0 && (size_t)hn < sizeof(auth_hdr)) {
+        esp_http_client_set_header(client, "Authorization", auth_hdr);
+    }
+
+    esp_err_t err = esp_http_client_perform(client);
+    int status = err == ESP_OK ? esp_http_client_get_status_code(client) : -1;
+    esp_http_client_cleanup(client);
+
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "poll failed: %s", esp_err_to_name(err));
+        return;
+    }
+    if (status == 204) {
+        return;
+    }
+    if (status != 200) {
+        ESP_LOGW(TAG, "poll HTTP %d", status);
+        return;
+    }
+
+    const char *sport = "activity";
+    cJSON *root = cJSON_Parse(resp.buf);
+    if (root) {
+        cJSON *sn = cJSON_GetObjectItemCaseSensitive(root, "sport_name");
+        if (cJSON_IsString(sn) && sn->valuestring && sn->valuestring[0]) {
+            sport = sn->valuestring;
+        }
+        send_to_muse(sport);
+        cJSON_Delete(root);
+    } else {
+        ESP_LOGW(TAG, "invalid JSON from inbox");
+    }
+}
+
+static void garmin_inbox_task(void *arg) {
+    (void)arg;
+    const TickType_t interval = pdMS_TO_TICKS((uint32_t)CONFIG_GARMIN_INBOX_POLL_INTERVAL_S * 1000U);
+    vTaskDelay(pdMS_TO_TICKS(5000));
+    ESP_LOGI(TAG, "polling started (interval=%ds)", CONFIG_GARMIN_INBOX_POLL_INTERVAL_S);
+    while (1) {
+        if (wifi_mgr_is_connected() && noise_ctrl_is_connected() && identity_paired_node_id()[0] != '\0') {
+            poll_once();
+        }
+        vTaskDelay(interval);
+    }
+}
+
+void garmin_inbox_start(void) {
+    if (!CONFIG_GARMIN_INBOX_POLL_URL[0] || !CONFIG_GARMIN_INBOX_POLL_TOKEN[0]) {
+        ESP_LOGW(TAG, "enabled without URL/token; idle");
+        return;
+    }
+    if (xTaskCreate(garmin_inbox_task, "garmin_inbox", 8192, NULL, 3, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "failed to create task");
+    }
+}
+
+#else
+
+void garmin_inbox_start(void) {}
+
+#endif

@@ -1,0 +1,11 @@
+{
+  "name": "garmin-inbox-REPLACE-WITH-RANDOM-SUFFIX",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-19",
+  "durable_objects": {
+    "bindings": [{ "name": "INBOX", "class_name": "InboxQueue" }]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["InboxQueue"] }
+  ]
+}

@@ -10,6 +10,10 @@ build/
 # Local secrets
 .env
 .env.*
+.dev.vars
+worker/wrangler.jsonc
+.wrangler/
+node_modules/
 secret
 *.token
 
