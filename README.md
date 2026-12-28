@@ -1,6 +1,14 @@
 # garmin-activity-hook
 
-A minimal **Garmin Connect IQ** watch app (`fr265` / `fr265s`) and Python webhook receiver that sends a single HTTP `POST` whenever an activity is saved on the watch (`Toybox.Background.registerForActivityCompletedEvent`).
+A minimal **Garmin Connect IQ** watch app and Python webhook receiver that sends a single HTTP `POST` whenever an activity is saved on the watch (`Toybox.Background.registerForActivityCompletedEvent`).
+
+### Supported devices (`manifest.xml`)
+
+- **Forerunner:** `fr255`, `fr255m`, `fr255s`, `fr255sm`, `fr265`, `fr265s`, `fr57042mm`, `fr57047mm`, `fr955`, `fr965`, `fr970`
+- **Fenix / Epix:** `fenix7`, `fenix7s`, `fenix7x`, `fenix843mm`, `fenix847mm`, `epix2`
+- **Venu / vivoactive:** `venu3`, `venu3s`, `vivoactive5`
+
+Other Connect IQ `3.0.10+` watches can be added in `manifest.xml` under `<iq:products>`.
 
 - No watch face changes
 - No Data Field slot
@@ -122,6 +130,16 @@ Requires the [Garmin Connect IQ SDK](https://developer.garmin.com/connect-iq/sdk
    /opt/homebrew/opt/openjdk/bin/java -jar /path/to/connectiq-sdk/bin/monkeybrains.jar \
      -f monkey.jungle -o build/garmin-activity-hook-fr265.prg -d fr265 -y developer_key.der -w -l 3
    ```
+
+### Testing in the Connect IQ Simulator
+
+With the simulator open (`connectiq`), load the built `.prg` using `monkeydo` (replace `fr265` with any target device ID above):
+
+```sh
+monkeydo build/garmin-activity-hook-fr265.prg fr265
+```
+
+In the simulator, trigger **Simulation → Background Events → Activity Completed** to test firing `onActivityCompleted` against a running local bridge (plain HTTP works in the simulator).
 
 ### 4. Sideload onto Forerunner 265
 

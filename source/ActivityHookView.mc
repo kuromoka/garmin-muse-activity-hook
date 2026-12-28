@@ -26,15 +26,14 @@ class ActivityHookView extends WatchUi.View {
         var lastStr = (last instanceof String && last.length() > 0) ? last : "Waiting for activity";
 
         var cx = w / 2;
-        var cy = h / 2;
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(cx, cy - 56, Graphics.FONT_SMALL, "Activity Hook", Graphics.TEXT_JUSTIFY_CENTER);
+        dc.drawText(cx, (h * 0.28).toNumber(), Graphics.FONT_SMALL, "Activity Hook", Graphics.TEXT_JUSTIFY_CENTER);
 
         dc.setColor(registered && hasUrl ? Graphics.COLOR_GREEN : Graphics.COLOR_YELLOW, Graphics.COLOR_TRANSPARENT);
         var stateText = !hasUrl ? "Set webhookUrl" : (registered ? "Hook OK" : "Not registered");
-        dc.drawText(cx, cy - 4, Graphics.FONT_TINY, stateText, Graphics.TEXT_JUSTIFY_CENTER);
+        dc.drawText(cx, (h * 0.46).toNumber(), Graphics.FONT_TINY, stateText, Graphics.TEXT_JUSTIFY_CENTER);
 
         dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(cx, cy + 40, Graphics.FONT_XTINY, lastStr, Graphics.TEXT_JUSTIFY_CENTER);
+        dc.drawText(cx, (h * 0.64).toNumber(), Graphics.FONT_XTINY, lastStr, Graphics.TEXT_JUSTIFY_CENTER);
     }
 }
