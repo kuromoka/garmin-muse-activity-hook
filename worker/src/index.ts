@@ -71,58 +71,63 @@ function json(status: number, body: unknown): Response {
   })
 }
 
+interface StoredEvent {
+  sport: number
+  sub_sport: number
+  created_at: number
+}
+
 export class InboxQueue extends DurableObject<Env> {
-  private init(): void {
-    this.ctx.storage.sql.exec(`
-      CREATE TABLE IF NOT EXISTS events (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        sport INTEGER NOT NULL,
-        sub_sport INTEGER NOT NULL,
-        created_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS hits (
-        ts INTEGER NOT NULL
-      );
-    `)
-  }
-
-  async push(sport: number, subSport: number): Promise<{ limited?: true; id?: number }> {
-    this.init()
+  async push(sport: number, subSport: number): Promise<{ limited?: true }> {
     const now = Date.now()
-    const sql = this.ctx.storage.sql
-    sql.exec('DELETE FROM hits WHERE ts < ?', now - RATE_WINDOW_MS)
-    sql.exec('DELETE FROM events WHERE created_at < ?', now - EVENT_TTL_MS)
-
-    const countRow = sql.exec<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM hits').one()
-    if (countRow.cnt >= RATE_MAX) {
+    const hits = ((await this.ctx.storage.get<number[]>('hits')) ?? []).filter(
+      (ts) => ts >= now - RATE_WINDOW_MS,
+    )
+    if (hits.length >= RATE_MAX) {
+      await this.ctx.storage.put('hits', hits)
       return { limited: true }
     }
-    sql.exec('INSERT INTO hits (ts) VALUES (?)', now)
-    sql.exec('INSERT INTO events (sport, sub_sport, created_at) VALUES (?, ?, ?)', sport, subSport, now)
-    sql.exec(
-      'DELETE FROM events WHERE id NOT IN (SELECT id FROM events ORDER BY id DESC LIMIT ?)',
-      MAX_QUEUE_LEN,
+    hits.push(now)
+
+    const events = ((await this.ctx.storage.get<StoredEvent[]>('events')) ?? []).filter(
+      (e) => e.created_at >= now - EVENT_TTL_MS,
     )
-    const last = sql.exec<{ id: number }>('SELECT id FROM events ORDER BY id DESC LIMIT 1').one()
-    return { id: last.id }
+    events.push({ sport, sub_sport: subSport, created_at: now })
+
+    await this.ctx.storage.put({
+      hits,
+      events: events.slice(-MAX_QUEUE_LEN),
+    })
+    return {}
   }
 
-  async pop(peek: boolean): Promise<{ id: number; sport: number; sub_sport: number; created_at: number } | null> {
-    this.init()
+  async pop(peek: boolean): Promise<StoredEvent | null> {
     const now = Date.now()
-    const sql = this.ctx.storage.sql
-    sql.exec('DELETE FROM events WHERE created_at < ?', now - EVENT_TTL_MS)
-    const rows = sql
-      .exec<{ id: number; sport: number; sub_sport: number; created_at: number }>(
-        'SELECT id, sport, sub_sport, created_at FROM events ORDER BY id ASC LIMIT 1',
-      )
-      .toArray()
-    if (rows.length === 0) return null
-    const row = rows[0]
-    if (!peek) {
-      sql.exec('DELETE FROM events WHERE id = ?', row.id)
+    const raw = (await this.ctx.storage.get<StoredEvent[]>('events')) ?? []
+    const events = raw.filter((e) => e.created_at >= now - EVENT_TTL_MS)
+
+    if (events.length === 0) {
+      if (raw.length > 0) {
+        await this.ctx.storage.delete('events')
+      }
+      return null
     }
-    return row
+
+    const head = events[0]
+    if (peek) {
+      if (events.length !== raw.length) {
+        await this.ctx.storage.put('events', events)
+      }
+      return head
+    }
+
+    const rest = events.slice(1)
+    if (rest.length > 0) {
+      await this.ctx.storage.put('events', rest)
+    } else {
+      await this.ctx.storage.delete('events')
+    }
+    return head
   }
 }
 
