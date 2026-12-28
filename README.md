@@ -94,7 +94,7 @@ curl -i -X POST "http://127.0.0.1:8788/event?token=$(cat ./secret)" \
 
 ### 3. Build the Connect IQ app
 
-Requires the [Garmin Connect IQ SDK](https://developer.garmin.com/connect-iq/sdk/) (tested building with SDK `9.2.0` and `fr265` device profile) and Java (ARM64 OpenJDK on Apple Silicon Macs).
+Requires the [Garmin Connect IQ SDK](https://developer.garmin.com/connect-iq/sdk/) (tested with SDK `9.2.0` and `9.3.1` using the `fr265` device profile) and Java (ARM64 OpenJDK on Apple Silicon Macs).
 
 1. Create a developer signing key (first time only; keep it out of git):
 
@@ -220,6 +220,7 @@ PYTHONPATH=bridge python3 -m unittest discover -s bridge -v
 - **`Err HTTP -104` (`BLE_CONNECTION_UNAVAILABLE`)**: The watch was not connected to Garmin Connect over Bluetooth when the event fired (common immediately after unplugging USB). Wait until Garmin Connect shows the watch as connected.
 - **`Err HTTP -300` (`NETWORK_REQUEST_TIMED_OUT`)**: The bridge URL is unreachable from the phone, the tunnel is stopped, or an old `.SET` file still points to a previous URL. Verify `https://your-host/health` from your phone's browser.
 - **`401 Unauthorized`**: `apiToken` in the watch app does not match `HOOK_SECRET_FILE` on the bridge.
+- **Connect IQ Simulator exits silently with code `255` on macOS**: Check for a stale lock file at `~/Sim-$USER` containing an old PID that the OS later reused for another process. Remove `~/Sim-$USER` while no simulator is running and launch `ConnectIQ.app` via `open -a` (the `connectiq` wrapper).
 - **Query parameter auth**: `activity_hook_bridge.py` accepts `Authorization: Bearer <token>`, `X-Hook-Token: <token>`, and `?token=<token>`. The watch sends `?token=<token>` for reliability across Garmin Connect proxies; the bridge intentionally omits query strings from its logs.
 
 ## Security Notes
@@ -228,11 +229,18 @@ PYTHONPATH=bridge python3 -m unittest discover -s bridge -v
 - Always expose the bridge over HTTPS with a strong random token.
 - The bridge enforces a 16 KiB body limit, constant-time token comparison (`hmac.compare_digest`), and accepts only `{"event": "activity_completed"}`.
 
+## Verification Status
+
+- **Simulator (`fr265`, Connect IQ SDK `9.3.1`):** Verified end-to-end (`Simulation → Background Events → Activity Completed` → local HTTP `POST /event` → `INFO received activity_completed (sport=running)`).
+- **Real hardware (`Forerunner 265`, FW `2952`):** Verified end-to-end (`onActivityCompleted` → Garmin Connect Mobile → `cloudflared` HTTPS tunnel → `activity_hook_bridge.py` → `INFO received activity_completed (sport=walking)`).
+- **Other devices in `manifest.xml`:** Build verified with `-l 3`; not yet tested on hardware.
+- **Live Muse forwarding (`musegadget send-user-msg`):** Not yet verified in this repo (requires a Linux/BlueZ host paired with the Muse app).
+
 ## Limitations
 
 - `onActivityCompleted` provides only numeric `sport` and `subSport` IDs. Detailed metrics (distance, pace, heart rate, GPS) must be fetched from Garmin Connect after sync (e.g. via Garmin's Personal API).
 - The app must be opened once after sideloading to register the background event.
-- Build verified with Connect IQ SDK `9.2.0` (`-l 3 -w`); end-to-end hardware firing on activity save has not yet been tested in this repo.
+- Forwarding directly into a live Muse side chat requires a paired `musegadget` service running alongside the bridge (the watch itself cannot act as a BLE peripheral because Connect IQ `Toybox.BluetoothLowEnergy` is central-only).
 
 ## License
 
