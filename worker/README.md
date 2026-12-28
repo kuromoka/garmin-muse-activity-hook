@@ -9,6 +9,8 @@ A tiny (~180-line) Cloudflare Worker using a SQLite-backed Durable Object as a q
 
 ## Deploy
 
+### macOS / Linux
+
 ```sh
 cd worker
 cp wrangler.jsonc.example wrangler.jsonc
@@ -21,32 +23,29 @@ npx wrangler login
 npx wrangler deploy --minify --secrets-file .dev.vars
 ```
 
+### Windows (PowerShell)
+
+```powershell
+Set-Location worker
+Copy-Item wrangler.jsonc.example wrangler.jsonc
+# Replace "garmin-inbox-REPLACE-WITH-RANDOM-SUFFIX" with a random suffix
+
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+function New-HexToken {
+  $b = New-Object byte[] 32; $rng.GetBytes($b)
+  ($b | ForEach-Object { $_.ToString("x2") }) -join ""
+}
+"EVENT_TOKEN=$(New-HexToken)`nPOLL_TOKEN=$(New-HexToken)" | Set-Content -NoNewline -Encoding ascii .dev.vars
+
+npx wrangler login
+npx wrangler deploy --minify --secrets-file .dev.vars
+```
+
 Do not commit `wrangler.jsonc` or `.dev.vars`.
 
 ## Sanity check
 
-```sh
-BASE="https://<your-worker>.workers.dev"
-
-# 1. Health check (200)
-curl "$BASE/health"
-
-# 2. Unauthenticated requests are rejected (401)
-curl -i -X POST "$BASE/event" -H 'Content-Type: application/json' -d '{"event":"activity_completed","sport":1}'
-curl -i "$BASE/poll"
-
-# 3. Round trip with separate tokens (200 -> 200 -> 204)
-EVENT_TOKEN=$(grep '^EVENT_TOKEN=' .dev.vars | cut -d= -f2-)
-POLL_TOKEN=$(grep '^POLL_TOKEN=' .dev.vars | cut -d= -f2-)
-
-curl -i -X POST "$BASE/event" \
-  -H "Authorization: Bearer $EVENT_TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{"event":"activity_completed","sport":1,"sub_sport":0}'
-
-curl -i "$BASE/poll" -H "Authorization: Bearer $POLL_TOKEN"
-curl -i "$BASE/poll" -H "Authorization: Bearer $POLL_TOKEN"
-```
+See [`../AGENTS.md`](../AGENTS.md#verification-contract-do-not-print-tokens) for the full auth & queue test matrix.
 
 ## Endpoints
 

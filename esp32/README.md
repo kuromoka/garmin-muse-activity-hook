@@ -12,46 +12,50 @@ Minimal extension for [`meta/muse-gadget-sdk/esp32`](https://github.com/meta/mus
 
 - Copy `garmin_inbox.h` and `garmin_inbox.c` into `muse-gadget-sdk/esp32/main/`.
 - Add `"garmin_inbox.c"` to `GADGET_SRCS` in `muse-gadget-sdk/esp32/main/CMakeLists.txt`.
-- Paste the contents of `Kconfig.garmin_inbox` right before the final `endmenu` in `muse-gadget-sdk/esp32/main/Kconfig.projbuild`.
+- Paste `Kconfig.garmin_inbox` right before the final `endmenu` in `muse-gadget-sdk/esp32/main/Kconfig.projbuild`.
 - In `muse-gadget-sdk/esp32/main/app.c`:
   - Add `#include "garmin_inbox.h"` next to `#include "daily_wake.h"`.
   - Call `garmin_inbox_start();` right after `daily_wake_start();`.
 
 ### 2. Configure URL, token, and destination chat
 
-```sh
-mkdir -p ~/.config/garmin && chmod 700 ~/.config/garmin
-cp esp32/sdkconfig.garmin_inbox.example ~/.config/garmin/sdkconfig.garmin_inbox
-chmod 600 ~/.config/garmin/sdkconfig.garmin_inbox
-```
-
-Edit `~/.config/garmin/sdkconfig.garmin_inbox`:
+Create `~/.config/garmin/sdkconfig.garmin_inbox` (Windows: `%USERPROFILE%\.config\garmin\sdkconfig.garmin_inbox`) from `sdkconfig.garmin_inbox.example` and keep it private (`chmod 600` on macOS/Linux):
 
 | Option | Description |
 |---|---|
 | `CONFIG_GARMIN_INBOX_POLL_URL` | `https://<your-worker>.workers.dev/poll` |
 | `CONFIG_GARMIN_INBOX_POLL_TOKEN` | `POLL_TOKEN` from `worker/.dev.vars` |
 | `CONFIG_GARMIN_INBOX_POLL_INTERVAL_S` | Polling interval in seconds (default `15`) |
-| `CONFIG_GARMIN_INBOX_SESSION_ID` | **Main chat:** leave `""` <br/> **New dedicated side chat:** paste a fresh UUID (`uuidgen \| tr '[:upper:]' '[:lower:]'`) <br/> **Existing side chat:** paste that chat's session ID |
+| `CONFIG_GARMIN_INBOX_SESSION_ID` | **Main chat:** `""` · **New dedicated side chat:** fresh UUID (`uuidgen \| tr '[:upper:]' '[:lower:]'` on macOS/Linux, `[guid]::NewGuid().Guid` on PowerShell) · **Existing side chat:** that chat's session ID |
 
 ### 3. Build with ESP-IDF `v6.0.3`
 
-```sh
-. ~/esp/esp-idf-v6/export.sh
-cd muse-gadget-sdk/esp32
-
-IDF_TARGET=esp32s3 idf.py -B build-garmin-s3 \
-  -DIDF_TARGET=esp32s3 \
-  -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;devices/sdkconfig.espressif-s3-devkitc-1;$HOME/.config/garmin/sdkconfig.garmin_inbox" \
-  build
-```
+- **macOS / Linux:**
+  ```sh
+  . ~/esp/esp-idf-v6/export.sh
+  cd muse-gadget-sdk/esp32
+  IDF_TARGET=esp32s3 idf.py -B build-garmin-s3 \
+    -DIDF_TARGET=esp32s3 \
+    -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;devices/sdkconfig.espressif-s3-devkitc-1;$HOME/.config/garmin/sdkconfig.garmin_inbox" \
+    build
+  ```
+- **Windows (ESP-IDF PowerShell):**
+  ```powershell
+  Set-Location muse-gadget-sdk\esp32
+  $env:IDF_TARGET = "esp32s3"
+  idf.py -B build-garmin-s3 `
+    -DIDF_TARGET=esp32s3 `
+    -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;devices/sdkconfig.espressif-s3-devkitc-1;$env:USERPROFILE\.config\garmin\sdkconfig.garmin_inbox" `
+    build
+  ```
 
 ### 4. Flash app only (preserves existing NVS pairing)
 
-First confirm your board is already paired via the [Muse Gadget Web Flasher](https://meta.github.io/muse-gadget-sdk/) and verify the active OTA slot (`ota_0` = `0x20000`). Then flash **only** `muse-gadget.bin`:
+First pair your board via the [Muse Gadget Web Flasher](https://meta.github.io/muse-gadget-sdk/) and confirm the active OTA slot (`ota_0` = `0x20000`). Typical ports: `/dev/cu.usbmodem*` or `/dev/cu.usbserial*` (macOS), `/dev/ttyACM*` or `/dev/ttyUSB*` (Linux), `COMx` (Windows).
 
 ```sh
-python3 -m esptool --chip esp32s3 --port /dev/cu.usbmodemXXXX -b 460800 \
+# macOS / Linux (use `python` instead of `python3` on Windows)
+python3 -m esptool --chip esp32s3 --port <PORT> -b 460800 \
   --before default-reset --after hard-reset \
   write-flash --flash-mode dio --flash-size keep --flash-freq 80m \
   0x20000 build-garmin-s3/muse-gadget.bin
