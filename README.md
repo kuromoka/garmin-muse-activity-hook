@@ -1,4 +1,4 @@
-# garmin-activity-hook
+# garmin-muse-activity-hook
 
 A minimal **Garmin Connect IQ** watch app and Python webhook receiver that sends a single HTTP `POST` whenever an activity is saved on the watch (`Toybox.Background.registerForActivityCompletedEvent`).
 
@@ -38,8 +38,8 @@ flowchart LR
 Python 3.9+ standard library only. The bridge holds no Muse credentials (same pattern as `linux/examples/pebble_ring_bridge.py` in `meta/muse-gadget-sdk`).
 
 ```sh
-git clone https://github.com/kuromoka/garmin-activity-hook.git
-cd garmin-activity-hook
+git clone https://github.com/kuromoka/garmin-muse-activity-hook.git
+cd garmin-muse-activity-hook
 
 umask 077 && openssl rand -hex 24 > ./secret
 
