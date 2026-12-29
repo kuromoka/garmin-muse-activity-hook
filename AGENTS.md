@@ -40,11 +40,32 @@ Garmin watch (Connect IQ watch-app, onActivityCompleted)
 - `source/ActivityHookService.mc` — `(:background)` `ServiceDelegate.onActivityCompleted(activity)` → `Communications.makeWebRequest()` `POST` to `webhookUrl` with `?token=<apiToken>` and JSON `{"event":"activity_completed","sport":<num>,"sub_sport":<num>}`
 - `source/ActivityHookView.mc` — responsive status view (`Set webhookUrl`, `Not registered`, `Hook OK`, `Waiting for activity`, `Sent HTTP 200`, `Err HTTP <code>`)
 - `resources/settings/properties.xml` — must stay empty in git
-- `worker/src/index.ts` — Cloudflare Worker inbox (`InboxQueue` SQLite Durable Object)
+- `worker/src/index.ts` — Cloudflare Worker inbox (`InboxQueue` SQLite-backed Durable Object using `storage.get`/`put`/`delete`, no raw SQL)
 - `worker/wrangler.jsonc.example` — config template (replace worker name with a random suffix)
 - `esp32/garmin_inbox.{h,c}` — ESP-IDF polling task using `esp_http_client`, `esp_crt_bundle_attach`, `cJSON`, and `noise_ctrl_req_open`
 - `esp32/Kconfig.garmin_inbox` — Kconfig snippet to paste into `muse-gadget-sdk/esp32/main/Kconfig.projbuild`
 - `esp32/sdkconfig.garmin_inbox.example` — private sdkconfig fragment template
+
+## Step 0: Prerequisites & Initial Pairing (from a clean machine)
+
+Before starting Steps 1–4, make sure you have:
+
+1. **Accounts & keys:**
+   - A **Cloudflare** account (Free plan is sufficient; `new_sqlite_classes` Durable Objects are Free-tier eligible).
+   - A **Meta Muse** account with a paired ESP32-S3 gadget.
+   - A **Garmin Connect** account with a read-only Personal API key (configured in Step 4).
+2. **Pair the ESP32-S3 with Muse FIRST** via the [Muse Gadget Web Flasher](https://meta.github.io/muse-gadget-sdk/) using your board profile (example: `Espressif ESP32-S3-DevKitC-1 (N8R8)`).
+   - Do **not** skip this: Step 2 flashes only the app partition (`0x20000`) so it reuses the Wi-Fi credentials and Muse pairing saved in NVS.
+3. **Host tools (macOS / Linux / Windows):**
+   - **Git** and **Node.js (LTS)** with `npx`.
+   - **OpenSSL** (built-in on macOS/Linux; on Windows use Git Bash, WSL, or install via `winget install ShiningLight.OpenSSL.Light`).
+   - **Garmin Connect IQ SDK Manager** (download from Garmin Developer Portal): install a Connect IQ SDK (verified with `9.3.1`) **and** download the device file for your watch (example: `Forerunner 265` / `fr265`).
+   - **Data-capable USB cables** for both the ESP32-S3 and Garmin watch (charge-only cables will not enumerate).
+4. **Clone `meta/muse-gadget-sdk` alongside this repo** (e.g. parent directory):
+   ```sh
+   git clone https://github.com/meta/muse-gadget-sdk.git
+   ```
+   (Commands below assume `garmin-muse-activity-hook/` and `muse-gadget-sdk/` sit side by side, or adjust paths accordingly.)
 
 ## Step 1: Deploy Cloudflare Worker (`worker/`)
 
@@ -60,8 +81,8 @@ cp wrangler.jsonc.example wrangler.jsonc
 umask 077
 printf 'EVENT_TOKEN=%s\nPOLL_TOKEN=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > .dev.vars
 
-npx wrangler login
-npx wrangler deploy --minify --secrets-file .dev.vars
+npx --yes wrangler login
+npx --yes wrangler deploy --minify --secrets-file .dev.vars
 ```
 
 ### Windows (PowerShell)
@@ -78,8 +99,8 @@ function New-HexToken {
 }
 "EVENT_TOKEN=$(New-HexToken)`nPOLL_TOKEN=$(New-HexToken)" | Set-Content -NoNewline -Encoding ascii .dev.vars
 
-npx wrangler login
-npx wrangler deploy --minify --secrets-file .dev.vars
+npx --yes wrangler login
+npx --yes wrangler deploy --minify --secrets-file .dev.vars
 ```
 
 ### Verification contract (do not print tokens)
@@ -96,6 +117,7 @@ Security details in `worker/src/index.ts`:
 - `EVENT_TOKEN` (write-only) and `POLL_TOKEN` (read-only) are distinct secrets
 - Accepts `Authorization: Bearer <token>`, `X-Hook-Token: <token>`, or `?token=<token>`
 - Enforces 2 KiB max body, integer `sport`/`sub_sport`, `event === "activity_completed"`, 6 req/min rate limit, max 10 queued rows, 24 h TTL
+- Uses the SQLite Durable Object KV API (`storage.get`/`put`/`delete`) — no raw SQL or `CREATE TABLE`; empty `/poll` performs zero writes
 - Stores no Muse or Garmin credentials and no distance/HR/GPS metrics
 
 ## Step 2: Build & Flash ESP32-S3 (`esp32/`)
@@ -124,7 +146,21 @@ Requires **ESP-IDF `v6.0.3`** (other versions are not supported by `meta/muse-ga
 
 ### Configure destination chat & secrets (outside git)
 
-Create `~/.config/garmin/sdkconfig.garmin_inbox` (`chmod 600` on POSIX) from `esp32/sdkconfig.garmin_inbox.example`:
+Create the config directory and copy `esp32/sdkconfig.garmin_inbox.example`:
+
+- **macOS / Linux:**
+  ```sh
+  mkdir -p ~/.config/garmin
+  cp esp32/sdkconfig.garmin_inbox.example ~/.config/garmin/sdkconfig.garmin_inbox
+  chmod 600 ~/.config/garmin/sdkconfig.garmin_inbox
+  ```
+- **Windows (PowerShell):**
+  ```powershell
+  New-Item -ItemType Directory -Force "$env:USERPROFILE\.config\garmin" | Out-Null
+  Copy-Item esp32\sdkconfig.garmin_inbox.example "$env:USERPROFILE\.config\garmin\sdkconfig.garmin_inbox"
+  ```
+
+Fill in these values:
 
 - `CONFIG_GARMIN_INBOX_ENABLE=y`
 - `CONFIG_GARMIN_INBOX_POLL_URL="https://<your-worker>.workers.dev/poll"`
@@ -135,8 +171,11 @@ Create `~/.config/garmin/sdkconfig.garmin_inbox` (`chmod 600` on POSIX) from `es
   - New UUID → auto-creates a dedicated side chat on the first event, then reuses it
     - macOS / Linux: `uuidgen | tr '[:upper:]' '[:lower:]'` (or `cat /proc/sys/kernel/random/uuid` on Linux)
     - Windows PowerShell: `[guid]::NewGuid().Guid`
+  - Note: `muse-gadget-sdk` has no side-chat list API; always generate a fresh UUID when enabling side-chat routing.
 
 ### Build
+
+Pick the board config matching your hardware under `muse-gadget-sdk/esp32/devices/sdkconfig.*` (example below uses `devices/sdkconfig.espressif-s3-devkitc-1`).
 
 - **macOS / Linux:**
   ```sh
@@ -159,14 +198,25 @@ Create `~/.config/garmin/sdkconfig.garmin_inbox` (`chmod 600` on POSIX) from `es
 
 ### Verify partition table & flash app only (keep NVS pairing)
 
-First ensure the board was paired with Muse via the [Muse Gadget Web Flasher](https://meta.github.io/muse-gadget-sdk/).
+Confirm the board was already paired via the [Muse Gadget Web Flasher](https://meta.github.io/muse-gadget-sdk/) (Step 0).
 
 Common serial ports:
 - **macOS:** `/dev/cu.usbmodem*` or `/dev/cu.usbserial*`
 - **Linux:** `/dev/ttyACM*` or `/dev/ttyUSB*` (add user to `dialout` / `uucp` group if permission denied)
 - **Windows:** `COMx` (check Device Manager)
 
-Read the existing partition table (`0x10000`, `0x1000`) and `otadata` (`0x17000`, `0x2000`) to confirm the active app slot (`ota_0` = `0x20000`), then flash **only** `muse-gadget.bin`:
+Read the existing partition table (`0x10000`, `0x1000`) and `otadata` (`0x17000`, `0x2000`) first to confirm the active app slot (standard `partitions.csv` uses `ota_0` = `0x20000`):
+
+```sh
+# macOS / Linux (replace <PORT>; on Windows use python and COMx)
+python3 -m esptool --chip esp32s3 --port <PORT> read-flash 0x10000 0x1000 part.bin
+python3 ~/esp/esp-idf-v6/components/partition_table/gen_esp32part.py part.bin
+python3 -m esptool --chip esp32s3 --port <PORT> read-flash 0x17000 0x2000 otadata.bin
+python3 -c 'import struct; d=open("otadata.bin","rb").read(); print([(i, *struct.unpack_from("<I20xI", d, i*4096)) for i in (0,1)])'
+rm -f part.bin otadata.bin
+```
+
+Then flash **only** `muse-gadget.bin` to the active app slot (`0x20000` for `ota_0`):
 
 ```sh
 python3 -m esptool --chip esp32s3 --port <PORT> -b 460800 \
@@ -176,7 +226,7 @@ python3 -m esptool --chip esp32s3 --port <PORT> -b 460800 \
 ```
 
 On Windows, use `python` instead of `python3` and pass `COMx` as `<PORT>`.
-Verify over serial (`115200` baud) that `link.heartbeat` reports `setup=done wifi=up ws=up`.
+Verify over serial (`115200` baud) that `link.heartbeat` reports `setup=done wifi=up ws=up` (and after an event arrives, `garmin_inbox: forwarded activity_completed (...) to Muse`). Note that `POST /chat/stream finished (status=0)` on the final callback is normal for `noise_ctrl_req_open` (`status=0` marks `end=true`).
 
 ## Step 3: Build, Test, and Sideload Connect IQ App
 
@@ -188,6 +238,12 @@ openssl pkcs8 -topk8 -inform PEM -outform DER -in developer_key.pem -out develop
 ```
 
 ### Build (inject `properties.xml` temporarily, restore afterwards)
+
+Before building, temporarily fill `resources/settings/properties.xml` with:
+- `webhookUrl`: **`https://<your-worker>.workers.dev/event`** (must include `/event`)
+- `apiToken`: **`<EVENT_TOKEN>`** (the write-only token from `worker/.dev.vars`, **not** `POLL_TOKEN`)
+
+Restore both properties to empty strings immediately after the build finishes (e.g. in a `try/finally` block) so secrets are never left in the working tree.
 
 Target any device ID in `manifest.xml` (example below uses `fr265` for Forerunner 265):
 
@@ -225,6 +281,14 @@ Target any device ID in `manifest.xml` (example below uses `fr265` for Forerunne
    - **Windows:** copy via File Explorer into `<watch>\Internal Storage\GARMIN\Apps\`.
 4. Unplug USB, launch **Activity Hook** once on the watch, verify **`Hook OK`**.
 
+### End-to-end verification
+
+While the watch is connected to Garmin Connect Mobile and the ESP32-S3 is powered on and connected to Wi-Fi:
+
+1. Start, stop, and save a short test activity (e.g. a 5-second walk).
+2. Confirm the watch receives `HTTP 200` (check **Activity Hook** status on the watch if needed).
+3. Within ~15 seconds, confirm Muse receives `Garmin activity completed (<sport>)` in the main chat (or dedicated side chat if `CONFIG_GARMIN_INBOX_SESSION_ID` is set) and replies with a summary via Garmin Connect Personal API.
+
 ## Step 4: Muse + Garmin Connect Personal API
 
 - Pass [`gadget-garmin-personal-api`](https://github.com/meta/muse-gadget-sdk/blob/main/skills/gadget-garmin-personal-api/SKILL.md) to Muse.
@@ -240,10 +304,11 @@ Target any device ID in `manifest.xml` (example below uses `fr265` for Forerunne
 - **Worker returns `401`**: mismatch between watch `apiToken` and `EVENT_TOKEN`, or ESP32 `CONFIG_GARMIN_INBOX_POLL_TOKEN` and `POLL_TOKEN`.
 - **Android drops background webhook**: set Garmin Connect battery usage to Unrestricted.
 - **ESP32-S3 never polls**: verify `#include "sdkconfig.h"` is at line 1 of `garmin_inbox.c` and confirm symbols with `nm build-garmin-s3/esp-idf/main/CMakeFiles/__idf_main.dir/garmin_inbox.c.obj` (must contain `garmin_inbox_task` and `poll_once`, not only `garmin_inbox_start`).
+- **`garmin_inbox: POST /chat/stream finished (status=0)`**: normal final end-of-body callback from `noise_ctrl_req_open` (`status=0` indicates `end=true`).
 - **Docker `espressif/idf:v6.0.3` fails with `no space left on device`**: the multi-target Docker image is very large; native ESP-IDF installed for `esp32s3` only is much smaller and faster on Apple Silicon.
 
 ## Pre-commit Checklist
 
 - `resources/settings/properties.xml` has empty `webhookUrl` and `apiToken`
 - No `worker/wrangler.jsonc`, `worker/.dev.vars`, `*.prg`, `*.der`, `*.pem`, or real `*.workers.dev` URLs in git diff
-- Run `grep -rnE "workers\.dev|mgst_|trycloudflare" . --exclude-dir=.git --exclude-dir=build` and confirm only placeholder examples (`<your-worker>.workers.dev`, `<random>.trycloudflare.com`) appear
+- Run `grep -rnE "workers\.dev|mgst_|EVENT_TOKEN=|POLL_TOKEN=" . --exclude-dir=.git --exclude-dir=build` and confirm only placeholder examples (`<your-worker>.workers.dev`, `EVENT_TOKEN=` templates in docs) appear
