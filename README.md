@@ -47,12 +47,18 @@ flowchart LR
 
 ## Verification status
 
+- **End-to-end outdoors (5G+):** Real Forerunner 265 → Garmin Connect Mobile → Cloudflare Worker → ESP32-S3 → dedicated Muse side chat → Garmin Personal API verified live
 - **Simulator (example: `fr265`, Connect IQ SDK `9.3.1`):** `onActivityCompleted` → `POST /event` verified
-- **Real watch (example: Forerunner 265, FW `2952`):** `onActivityCompleted` → HTTPS `POST /event` verified
-- **Worker + ESP32-S3 → live Muse:** End-to-end verified (main chat, NVS pairing preserved)
-- **Muse + Garmin Personal API:** Verified retrieving and summarizing saved activities
-- **Side-chat routing (`CONFIG_GARMIN_INBOX_SESSION_ID`):** Flashed to ESP32-S3 and verified live (auto-created a dedicated side chat and received the message)
 - **Other devices in `manifest.xml`:** `-l 3` build verified (hardware untested)
+
+## Customizing Muse's analysis
+
+The watch and Worker only send the activity type (`running`, `walking`, etc.). After receiving the trigger, **Muse fetches full data directly from Garmin Connect Personal API** (sleep, Body Battery, HRV, stress, recent activities, VO2 Max, and even original `.FIT` files).
+
+You can customize the output in two ways:
+
+1. **In Muse chat (no reflash needed):** Tell your dedicated side chat how you want future `Garmin activity completed` triggers analyzed (copy-paste templates are in [`AGENTS.md`](AGENTS.md#customizing-the-analysis-prompt)).
+2. **In ESP32 config:** Set `CONFIG_GARMIN_INBOX_PROMPT` in `~/.config/garmin/sdkconfig.garmin_inbox` (use `{sport}` as the placeholder) and rebuild/flash `0x20000`.
 
 ## Security & limitations
 

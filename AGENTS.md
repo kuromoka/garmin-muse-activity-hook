@@ -172,6 +172,9 @@ Fill in these values:
     - macOS / Linux: `uuidgen | tr '[:upper:]' '[:lower:]'` (or `cat /proc/sys/kernel/random/uuid` on Linux)
     - Windows PowerShell: `[guid]::NewGuid().Guid`
   - Note: `muse-gadget-sdk` has no side-chat list API; always generate a fresh UUID when enabling side-chat routing.
+- `CONFIG_GARMIN_INBOX_PROMPT` (optional, single-line, up to ~1000 bytes):
+  - `{sport}` is replaced literally with the activity sport name (safe against `%` characters; JSON-escaped via `cJSON`).
+  - Leave `""` for the default trigger prompt (`Garmin activity completed ({sport}). Please check the latest activity via Garmin Connect Personal API and summarize it.`).
 
 ### Build
 
@@ -296,6 +299,27 @@ While the watch is connected to Garmin Connect Mobile and the ESP32-S3 is powere
 - If using Muse's **Secure Credentials Store** to supply the token-exchange header directly, note that Garmin requires `Authorization: ApiKey <key>` (so the stored value may need the `ApiKey ` prefix).
 - On Garmin's API, `POST .../token` returns a plain-text JWT (not JSON), and `GET /hrv-service/hrv/{date}` can return `204` empty body.
 - macOS system Python 3.9 (older LibreSSL) fails TLS 1.3 against `personal.connectapi.garmin.com`; use Python 3.12+ / OpenSSL 3.x or `curl`.
+
+### Customizing the analysis prompt
+
+The ESP32 trigger carries only the sport name (`running`, `walking`, etc.). Muse fetches all metrics directly from Garmin Connect Personal API, so users can customize analysis **either** by setting `CONFIG_GARMIN_INBOX_PROMPT` in `sdkconfig.garmin_inbox` **or** with zero reflashing by sending instructions to their dedicated Muse side chat:
+
+- **Compact summary (voice/bone-conduction friendly):**
+  ```text
+  When "Garmin activity completed" arrives, check the latest activity via Garmin Connect Personal API and reply in 2–3 short sentences (distance, time, pace, average HR, and one recovery note). Treat null/204 fields as unavailable, never 0.
+  ```
+- **Condition × load × recent comparison:**
+  ```text
+  When "Garmin activity completed" arrives, use Garmin Connect Personal API (treat null/204 as unavailable, never 0) to give:
+  1. Summary (sport, distance, time, pace, avg/max HR; if <1 min or <100 m, treat as a test/accidental save and also mention the previous real activity).
+  2. Condition vs. load: combine last night's sleep, Body Battery, HRV (if present), and stress to judge how hard this session was for today's state.
+  3. Recent trend: compare against the last 14 days of activities, HR zones, and VO2 Max (if present) for weekly volume and HR/pace efficiency.
+  4. One next step: brief recovery/fueling note and suggested intensity for tomorrow.
+  ```
+- **Deep `.FIT` lap & form analysis (privacy-safe):**
+  ```text
+  In addition to the summary above, download the original .FIT ZIP via /download-service/files/activity/{activity_id} and summarize per-km splits (positive/negative split), cardiac drift, and running dynamics changes (cadence/stride/ground contact time if present). Never output GPS coordinates or street addresses.
+  ```
 
 ## Troubleshooting
 

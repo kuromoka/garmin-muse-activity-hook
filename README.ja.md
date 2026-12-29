@@ -47,12 +47,18 @@ flowchart LR
 
 ## 検証状況
 
+- **外出先（5G+）エンドツーエンド:** 実機 Forerunner 265 → Garmin Connect Mobile → Cloudflare Worker → ESP32-S3 → 専用サイドチャット → Garmin Personal API まで実機確認済み
 - **シミュレーター（例：`fr265`、Connect IQ SDK `9.3.1`）:** `onActivityCompleted` → `POST /event` 確認済み
-- **実機（例：Forerunner 265、FW `2952`）:** `onActivityCompleted` → HTTPS `POST /event` 確認済み
-- **Worker ＋ ESP32-S3 → 実 Muse:** メインチャット受信・既存 NVS ペアリング維持までエンドツーエンド確認済み
-- **Muse ＋ Garmin Personal API:** 保存済みアクティビティの取得・要約を確認済み
-- **サイドチャット指定（`CONFIG_GARMIN_INBOX_SESSION_ID`）:** ESP32-S3 実機へ書き込み・受信確認済み（専用サイドチャットを自動作成して受信）
 - **`manifest.xml` の他機種:** `-l 3` ビルド確認済み（実機未テスト）
+
+## Muse の分析内容をカスタマイズする
+
+時計と Worker が送るのは **種別名（`running` / `walking` 等）だけ** です。通知を受けた **Muse 自身が Garmin Connect Personal API から睡眠・Body Battery・HRV・ストレス・過去履歴・VO2 Max・元 `.FIT` ファイルなどを取得** します。
+
+カスタマイズ方法は 2 通りあります：
+
+1. **チャット側で指定（焼き直し不要）:** 専用サイドチャットに「今後この通知が来たらこの形式で分析して」と伝えておきます（コピペ例は [`AGENTS.md`](AGENTS.md#customizing-the-analysis-prompt) に収録）。
+2. **ESP32 設定で指定:** `~/.config/garmin/sdkconfig.garmin_inbox` の `CONFIG_GARMIN_INBOX_PROMPT` にテンプレート（`{sport}` が種別名に置換されます）を書いて再ビルド・`0x20000` のみ書き込みます。
 
 ## セキュリティと制限
 

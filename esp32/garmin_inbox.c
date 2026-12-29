@@ -24,7 +24,33 @@
 static const char *TAG = "garmin_inbox";
 
 #define POLL_BUF_SIZE 512
-#define CHAT_BODY_SIZE 640
+#define MESSAGE_BUF_SIZE 1024
+#define MAX_CHAT_BODY_SIZE 2048
+
+static const char *const DEFAULT_PROMPT =
+    "Garmin activity completed ({sport}). "
+    "Please check the latest activity via Garmin Connect Personal API and summarize it.";
+
+static void format_prompt(const char *tmpl, const char *sport, char *out, size_t out_cap) {
+    static const char placeholder[] = "{sport}";
+    const size_t ph_len = sizeof(placeholder) - 1;
+    const size_t sport_len = strlen(sport);
+    size_t di = 0;
+
+    for (const char *p = tmpl; *p && di < out_cap - 1;) {
+        if (strncmp(p, placeholder, ph_len) == 0) {
+            size_t copy = sport_len < (out_cap - 1 - di) ? sport_len : (out_cap - 1 - di);
+            if (copy > 0) {
+                memcpy(out + di, sport, copy);
+                di += copy;
+            }
+            p += ph_len;
+        } else {
+            out[di++] = *p++;
+        }
+    }
+    out[di] = '\0';
+}
 
 typedef struct {
     char buf[POLL_BUF_SIZE];
@@ -72,26 +98,34 @@ static bool send_to_muse(const char *sport_name) {
     }
     safe_sport[si] = '\0';
 
-    char body[CHAT_BODY_SIZE];
-    int n;
-    if (CONFIG_GARMIN_INBOX_SESSION_ID[0]) {
-        n = snprintf(
-            body, sizeof(body),
-            "{\"node_id\":\"%s\",\"session_id\":\"%s\","
-            "\"message\":\"Garmin activity completed (%s). "
-            "Please check the latest activity via Garmin Connect Personal API and summarize it in Japanese.\","
-            "\"output_modality\":\"text\"}",
-            node, CONFIG_GARMIN_INBOX_SESSION_ID, safe_sport[0] ? safe_sport : "activity");
-    } else {
-        n = snprintf(
-            body, sizeof(body),
-            "{\"node_id\":\"%s\",\"message\":\"Garmin activity completed (%s). "
-            "Please check the latest activity via Garmin Connect Personal API and summarize it in Japanese.\","
-            "\"output_modality\":\"text\"}",
-            node, safe_sport[0] ? safe_sport : "activity");
+    const char *sport_val = safe_sport[0] ? safe_sport : "activity";
+    const char *tmpl = CONFIG_GARMIN_INBOX_PROMPT[0] ? CONFIG_GARMIN_INBOX_PROMPT : DEFAULT_PROMPT;
+
+    static char msg[MESSAGE_BUF_SIZE];
+    format_prompt(tmpl, sport_val, msg, sizeof(msg));
+
+    cJSON *body = cJSON_CreateObject();
+    if (!body) {
+        ESP_LOGW(TAG, "cJSON_CreateObject failed");
+        return false;
     }
-    if (n <= 0 || (size_t)n >= sizeof(body)) {
-        ESP_LOGW(TAG, "chat body truncated");
+    cJSON_AddStringToObject(body, "node_id", node);
+    if (CONFIG_GARMIN_INBOX_SESSION_ID[0]) {
+        cJSON_AddStringToObject(body, "session_id", CONFIG_GARMIN_INBOX_SESSION_ID);
+    }
+    cJSON_AddStringToObject(body, "message", msg);
+    cJSON_AddStringToObject(body, "output_modality", "text");
+
+    char *json = cJSON_PrintUnformatted(body);
+    cJSON_Delete(body);
+    if (!json) {
+        ESP_LOGW(TAG, "cJSON_PrintUnformatted failed");
+        return false;
+    }
+    size_t json_len = strlen(json);
+    if (json_len == 0 || json_len > MAX_CHAT_BODY_SIZE) {
+        ESP_LOGW(TAG, "chat body too large (%u bytes)", (unsigned)json_len);
+        cJSON_free(json);
         return false;
     }
 
@@ -99,14 +133,19 @@ static bool send_to_muse(const char *sport_name) {
     int64_t id = noise_ctrl_req_open("POST", "/chat/stream", headers, false, on_chat_reply, NULL);
     if (!id) {
         ESP_LOGW(TAG, "noise_ctrl_req_open failed");
+        cJSON_free(json);
         return false;
     }
-    if (!noise_ctrl_req_send(id, body, (size_t)n, true, 0)) {
+    bool sent = noise_ctrl_req_send(id, json, json_len, true, 0);
+    if (!sent) {
         noise_ctrl_req_cancel(id);
         ESP_LOGW(TAG, "noise_ctrl_req_send failed");
+    }
+    cJSON_free(json);
+    if (!sent) {
         return false;
     }
-    ESP_LOGI(TAG, "forwarded activity_completed (%s) to Muse", safe_sport);
+    ESP_LOGI(TAG, "forwarded activity_completed (%s) to Muse", sport_val);
     return true;
 }
 

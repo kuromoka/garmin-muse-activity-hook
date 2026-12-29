@@ -22,3 +22,8 @@ config GARMIN_INBOX_SESSION_ID
     string "Optional Muse side-chat session ID (UUID)"
     depends on GARMIN_INBOX_ENABLE
     default ""
+
+config GARMIN_INBOX_PROMPT
+    string "Optional prompt template ({sport} is replaced with sport name)"
+    depends on GARMIN_INBOX_ENABLE
+    default ""
